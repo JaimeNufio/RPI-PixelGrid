@@ -24,6 +24,7 @@ def build_palette():
 class SelfTestActivity(Activity):
     name = "selftest"
     MASK_BAD_PIXELS = False
+    USE_TOP_ROW = True     # a test pattern shows every pixel
     OPTIONS = {
         "color_seconds": (float, "seconds for each solid color (red, green, blue, white)"),
         "grid_seconds": (float, "seconds for the coordinate grid (lines every 8 px, red top-left corner)"),

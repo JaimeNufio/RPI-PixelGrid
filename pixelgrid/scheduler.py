@@ -1,33 +1,51 @@
-"""Rotation order: what plays next when the queue is empty, from the tags on config
-manager.rotation items.
+"""Rotation order: what plays next in standard and demo mode when the queue is empty.
 
-    active     in the cycle. Every active item plays once before any plays again.
-    interlude  plays between the other active picks (weather): active -> interlude ->
-               another active not played yet this round -> interlude -> ... Several
-               interludes take turns the same way, each once before any repeats.
-    group      items with the same "group" (a field, not a tag) play back to back in
-               config order, with nothing between them, and count as one pick
-               (weather "now" then "forecast").
-
-Other tags (e.g. "clock": the screen shows a clock) are labels only. An item tagged neither
-active nor interlude is listed but doesn't play (drop "active" to bench something).
-peek()/next() take `avoid`: rotation indices that would show the same screen as what's on
-the panel now (the manager works these out, including after an API/queue play). A pick
+A plain shuffled queue over config manager.rotation: every item plays once per round, in
+a new random order each round ("shuffle": false keeps config order). Items with the same
+"group" (weather "now" then "forecast") play back to back in config order and count as
+one pick. "enabled": false benches an item. Tags are labels only. "season": ["MM-DD", "MM-DD"]
+plays an item only between those dates, inclusive, wrapping over New Year (christmas:
+["12-01", "01-06"]); out of season it sits out its rounds, checked at every pick so a
+long-running service picks up the change at midnight. A group uses its first item's season.
+peek()/next() take `avoid`: rotation indices that would show the same screen as what's
+on the panel now (the manager works these out, including after an API/queue play). A pick
 in `avoid` waits for a later turn in its round; if nothing else is left in the round, an
-item is borrowed from the next one, or failing that one plays again early: no repeat
-beats once-per-round. Only when every candidate repeats does one play anyway.
-With no tags anywhere, every item plays in turn, like before tags existed.
-shuffle: true shuffles each round (a new round never starts with what just played);
-false keeps config order.
+item is borrowed from the next one, or failing that one plays again early. Only when
+every candidate repeats does one play anyway. A new round never starts with what just played.
 
     order = Rotation(items, shuffle=True)
     order.peek(avoid)   # index of the item that plays next (stays the same until next())
     order.next(avoid)   # index of the item to play now
 """
+import datetime
 import random
 from collections import deque
 
-TAGS = ("active", "interlude")   # the tags that affect the order
+
+def parse_season(season):
+    """["MM-DD", "MM-DD"] -> ((m, d), (m, d)), or None for no season. Raises ValueError."""
+    if season is None:
+        return None
+    if not (isinstance(season, (list, tuple)) and len(season) == 2):
+        raise ValueError(f"'season' must be [\"MM-DD\", \"MM-DD\"], got {season!r}")
+    out = []
+    for s in season:
+        try:
+            m, d = (int(x) for x in str(s).split("-"))
+            datetime.date(2000, m, d)   # leap year, so 02-29 is allowed
+        except ValueError:
+            raise ValueError(f"'season' date {s!r} isn't MM-DD") from None
+        out.append((m, d))
+    return tuple(out)
+
+
+def in_season(season, day):
+    """Whether date `day` falls in a parsed season (inclusive; may wrap over New Year)."""
+    if season is None:
+        return True
+    start, end = season
+    md = (day.month, day.day)
+    return start <= md <= end if start <= end else md >= start or md <= end
 
 
 class Bag:
@@ -50,29 +68,37 @@ class Bag:
                 order.append(order.pop(0))   # no back-to-back repeat across rounds
         return order
 
-    def draw(self, avoid=frozenset()):
-        """Key of the unit to play next, skipping units whose first item is in `avoid`."""
+    def draw(self, avoid=frozenset(), off=frozenset()):
+        """Key of the unit to play next, skipping units whose first item is in `avoid`.
+        Units in `off` (out of season) don't play at all and drop out of the round, unless
+        every unit is off, in which case seasons are ignored rather than show nothing."""
+        if len(off) >= len(self.units):
+            off = frozenset()
+        self.pending = [k for k in self.pending if k not in off]
         if not self.pending:
-            self.pending = self.new_round()
+            self.pending = [k for k in self.new_round() if k not in off]
         ok = [k for k in self.pending if self.units[k][0] not in avoid]
         if ok:
             k = ok[0]
         else:
             # Everything left this round repeats what's on now: borrow from the next round.
             spare = [k for k in range(len(self.units))
-                     if k not in self.pending and k not in self.borrowed and self.units[k][0] not in avoid]
+                     if k not in self.pending and k not in self.borrowed and k not in off
+                     and self.units[k][0] not in avoid]
             if spare:
                 k = self.rng.choice(spare) if self.shuffle else spare[0]
                 self.borrowed.add(k)
                 self.last = k
                 return k
             # Still nothing: play one again early rather than show the same screen twice.
-            again = [k for k in range(len(self.units)) if self.units[k][0] not in avoid]
+            again = [k for k in range(len(self.units)) if k not in off and self.units[k][0] not in avoid]
             if again:
                 self.last = self.rng.choice(again) if self.shuffle else again[0]
                 return self.last
-            k = self.pending[0]   # nothing else to play at all: repeat
-        self.pending.remove(k)
+            # nothing else to play at all: repeat
+            k = self.pending[0] if self.pending else next(k for k in range(len(self.units)) if k not in off)
+        if k in self.pending:
+            self.pending.remove(k)
         self.last = k
         return k
 
@@ -85,51 +111,50 @@ class Bag:
 
 
 class Rotation:
-    def __init__(self, items, shuffle=False, rng=None):
+    def __init__(self, items, shuffle=False, rng=None, today=datetime.date.today):
         rng = rng or random.Random()
-        units, interludes, groups = [], [], {}
-        tagged = any(item.get("tags") for item in items)
+        self.today = today
+        units, groups = [], {}
         for i, item in enumerate(items):
-            tags = set(item.get("tags") or ())
-            if tagged and not tags & set(TAGS):
+            if item.get("enabled", True) is False:
                 continue   # benched
-            target = interludes if "interlude" in tags else units
             group = item.get("group")
             if group is None:
-                target.append([i])
+                units.append([i])
             elif group in groups:
                 groups[group].append(i)
             else:
                 groups[group] = [i]
-                target.append(groups[group])
-        self.active = Bag(units, shuffle, rng)
-        self.interludes = Bag(interludes, shuffle, rng)
+                units.append(groups[group])
+        self.seasons = [parse_season(items[u[0]].get("season")) for u in units]
+        self.bag = Bag(units, shuffle, rng)
         self.upcoming = deque()
-        self.interlude_next = False   # start with an active item
-        self.drawn = None             # (bag, key, interlude_next before) of a unit not started yet
+        self.drawn = None             # key of a unit drawn but not started yet
 
     def _fill(self, avoid):
         if self.upcoming:
             return
-        before = self.interlude_next
-        if self.interludes.units and (self.interlude_next or not self.active.units):
-            bag, self.interlude_next = self.interludes, False
-        elif self.active.units:
-            bag, self.interlude_next = self.active, True
-        else:
-            raise ValueError("manager.rotation has nothing to play: tag at least one item \"active\" or \"interlude\"")
-        k = bag.draw(avoid)
-        self.upcoming.extend(bag.units[k])
-        self.drawn = (bag, k, before)
+        if not self.bag.units:
+            raise ValueError("manager.rotation has nothing to play: every item is \"enabled\": false")
+        k = self.bag.draw(avoid, self._off())
+        self.upcoming.extend(self.bag.units[k])
+        self.drawn = k
+
+    def _off(self):
+        """Keys of units out of season today."""
+        day = self.today()
+        return frozenset(k for k, s in enumerate(self.seasons) if not in_season(s, day))
 
     def _redraw_if_repeat(self, avoid):
         """A unit picked earlier (e.g. at prefetch time) that now repeats what's on, because
-        something else was played over the API meanwhile, goes back and another is drawn."""
-        if self.drawn and self.upcoming and self.upcoming[0] in avoid:
-            bag, k, before = self.drawn
-            bag.put_back(k)
+        something else was played over the API meanwhile, or whose season ended since (past
+        midnight), goes back and another is drawn."""
+        if self.drawn is None or not self.upcoming:
+            return
+        off = self._off()
+        if self.upcoming[0] in avoid or (self.drawn in off and len(off) < len(self.seasons)):
+            self.bag.put_back(self.drawn)
             self.upcoming.clear()
-            self.interlude_next = before
             self.drawn = None
 
     def peek(self, avoid=frozenset()):

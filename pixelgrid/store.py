@@ -158,6 +158,12 @@ class Store:
         with self.lock:
             self.conn.execute("INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)", (key, json.dumps(value)))
 
+    def meta_get(self, key):
+        """Return a stored value (None if absent)."""
+        with self.lock:
+            row = self.conn.execute("SELECT value FROM meta WHERE key = ?", (key,)).fetchone()
+            return json.loads(row["value"]) if row else None
+
     def meta_pop(self, key):
         """Return and delete a stored value (None if absent)."""
         with self.lock:

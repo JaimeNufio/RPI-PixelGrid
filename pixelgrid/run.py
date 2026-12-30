@@ -16,7 +16,7 @@ import socket
 import sys
 
 from pixelgrid.config import CONFIG_PATH, load_config
-from pixelgrid.activities import ACTIVITIES
+from pixelgrid.activities import ACTIVITIES, configure
 from pixelgrid.widgets import WIDGETS
 
 
@@ -91,6 +91,7 @@ def main(argv=None):
     pre.add_argument("--activity")
     known, _ = pre.parse_known_args(argv)
     config = load_config(known.config)
+    configure(config)
     activity_name = known.activity or config["run"]["activity"]
     activity, _ = resolve_activity(config, activity_name)
     if activity not in ACTIVITIES:

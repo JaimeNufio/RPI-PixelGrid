@@ -21,6 +21,9 @@ changes (it rebuilds the reference at the bottom; `--check` tells you if it's st
 - **Screen**: some activities cycle through several screens (weather: `now`, `forecast`).
   By default they split the play time evenly; options `<screen>_seconds` override that.
 - **Widget**: an overlay drawn on top of any activity (e.g. `clock`).
+- **Transition**: an effect between two items (`fade`, `wipe`, `pixelate`), picked at random from
+  config `manager.transitions` on every switch, including API plays. It takes a second or two and
+  is part of the new item's play time.
 - **Preset**: a named activity + options + widgets (e.g. `snow-clock`). Accepted anywhere an
   activity name is.
 - **Item**: one play request: `{"activity", "options"?, "duration"?, "widgets"?, "screen"?}`.
@@ -33,13 +36,26 @@ changes (it rebuilds the reference at the bottom; `--check` tells you if it's st
     are set to 0 in `options`. Unknown screens are rejected.
 - **What plays when**: an interjection (`PUT /activity`) plays immediately; when an item ends,
   the next queued item plays; with an empty queue, the rotation (config `manager.rotation`)
-  continues. Rotation items carry **tags**: every `active` item plays once per round (shuffled,
-  never the same twice in a row), with an `interlude` item (weather) between them; items sharing
-  a `group` play back to back (weather `now` then `forecast`). Other tags, like `clock` (the
-  screen shows a clock), are labels. Items tagged neither `active` nor `interlude` are benched. The rotation never puts the same screen up twice in a row (also right after an API
-  or queued play of that screen). In demo mode (config `manager.demo`), rotation items play for a tenth of their duration
-  (`duration` in `GET /activity` shows the shortened time), and the top-right LED stays bright blue. Interjected and queued items don't
-  advance the rotation.
+  continues. What the rotation does depends on the **mode** (config `manager.mode`, stepped
+  through by a long press of the hardware button: `standard` → `lock` → `demo` → `money`; shown as
+  `mode` in `GET /activity`):
+  - `standard`: a shuffled queue over the rotation items, every item once per round, each for
+    its `duration`; items sharing a `group` play back to back (weather `now` then `forecast`).
+    `"enabled": false` benches an item. `"season": ["MM-DD", "MM-DD"]` plays an item only between
+    those dates, inclusive, wrapping over New Year (the christmas screens: `["12-01", "01-06"]`).
+    Tags (e.g. `clock`) are labels only.
+  - `lock`: stays on the activity that was playing when lock began and cycles its screens
+    every 120s (one with a single screen stays up, `duration` null). Top-right LED red.
+  - `demo`: the standard queue, every item for 5s after its transition. Top-right LED blue.
+  - `money`: a shuffled queue of its own, one `stock-market` item per symbol in
+    `activities.stock-market.symbols` (each stock's ranges back to back, 24h → 1w → 1mo → 1y), each for `manager.money_seconds`
+    (30). Stock tickers play only in this mode. Switching into or out of it ends the rotation
+    item on now. Top-right LED green.
+
+  A mode change also applies to the rotation item on now (if that ends it, the switch has no
+  transition). The rotation never puts the same
+  screen up twice in a row (also right after an API or queued play of that screen).
+  Interjected and queued items keep their own length in every mode and don't advance the rotation.
   Activities that show outside data (weather) are fetched ahead of time; if the next item's data
   still isn't there when the current one ends, the current one stays up until it is (at most 20s,
   so `remaining` can sit at 0 briefly). `PUT /activity` never waits.
@@ -72,11 +88,12 @@ What's playing now.
   "activity": "weather",
   "preset": null,
   "screen": "now",
-  "tags": ["active"],
+  "tags": [],
   "widgets": [],
   "options": {},
-  "duration": 120.0,
+  "duration": 60.0,
   "source": "rotation",
+  "mode": "standard",
   "started_at": "2026-11-18T11:05:00",
   "ends_at": "2026-11-18T11:07:00",
   "remaining": 87.4
@@ -84,9 +101,10 @@ What's playing now.
 ```
 
 `remaining` and a non-null `ends_at` appear only when `duration` is set. `source` is one of
-`rotation`, `queue`, `api`, `resume` (continued after a restart), `selftest`, `cli`. `screen` is set
-when the item plays a single screen; `tags` come from the rotation item (`[]` otherwise).
-Before anything plays: `{"activity": null}`.
+`rotation`, `lock` (a screen of the locked activity), `queue`, `api`, `resume` (continued after a
+restart), `selftest`, `cli`. `mode` is `standard`, `lock`, `demo` or `money`. `screen` is set when the item
+plays a single screen; `tags` come from the rotation item (`[]` otherwise).
+Before anything plays: `{"activity": null, "mode": ...}`.
 
 ### `PUT /activity`
 
@@ -140,6 +158,20 @@ The API is down for a few seconds (the startup selftest then plays for about 10s
 remaining time; rotation items don't.
 
 ## Changelog
+
+- 2026-12-30: rotation items take `"season": ["MM-DD", "MM-DD"]`; the christmas screens rotate in
+  only from Dec 1 to Jan 6. API and queue plays ignore seasons.
+- 2026-11-22: new `stock-market` activity (a screen per symbol and range: `tsla-24h`, `tsla-1w`, `tsla-1mo`, `tsla-1y`, optional `tsla-candles`; ranges switched on with `show_*`) and a `money` mode after `demo`
+  in the button cycle: it plays one stock-market item per configured symbol, and only it shows
+  stocks. `stock-market` options: `symbols` entries may carry a display name (`^GSPC=S&P 500`);
+  `symbols` is read at startup (requests can't change it). `mode` in `GET /activity` can be `money`.
+- 2026-11-22: modes replace the tag-based rotation and `manager.demo`: config `manager.mode`
+  (`standard`, `lock`, `demo`), cycled by a hardware button. `GET /activity` adds `mode`;
+  `source` can be `lock`. Rotation tags `active`/`interlude` no longer do anything (weather is
+  no longer played between every other screen); `"enabled": false` benches an item.
+
+- 2026-11-19: transitions between items (`fade`, `wipe`, `pixelate`), picked at random from config
+  `manager.transitions`.
 
 - 2026-11-19: debug mode renamed back to demo mode (config `manager.debug` → `manager.demo`).
   Weather option `demo` renamed `icon_tour` (the `weather-test-*` presets use it).
@@ -264,6 +296,135 @@ Snow activity: falling flakes that drift, land, and level out into a pile.
 | `floor` | int | `0` | rows from the bottom the snow's surface never sinks below; the mound starts on top of it and melts settle back to that; 0 = none |
 | `top_margin` | int | `1` | rows at the top kept dark: flakes appear below them and the pile never grows into them (the frame shades the top row at some angles); 0 = use them |
 | `floor_above_widget` | int or null | `null` | keep the snow's surface at least this many rows above the top of the widgets drawn over it (negative = below), so e.g. a corner clock sits in a snowbank; the mound starts on top of it and melts settle back to that; null = off |
+
+### `stock-market`
+
+Stock market activity: line charts of a stock over several ranges (24 hours, a week, a
+
+- frame rate: 1 fps
+- screens: `gspc-24h`, `gspc-1w`, `gspc-1mo`, `gspc-1y`, `dji-24h`, `dji-1w`, `dji-1mo`, `dji-1y`, `ixic-24h`, `ixic-1w`, `ixic-1mo`, `ixic-1y`, `voo-24h`, `voo-1w`, `voo-1mo`, `voo-1y`, `dia-24h`, `dia-1w`, `dia-1mo`, `dia-1y`, `qqq-24h`, `qqq-1w`, `qqq-1mo`, `qqq-1y`, `vti-24h`, `vti-1w`, `vti-1mo`, `vti-1y`, `xlk-24h`, `xlk-1w`, `xlk-1mo`, `xlk-1y`, `smh-24h`, `smh-1w`, `smh-1mo`, `smh-1y`, `ibb-24h`, `ibb-1w`, `ibb-1mo`, `ibb-1y`, `nvda-24h`, `nvda-1w`, `nvda-1mo`, `nvda-1y`, `amd-24h`, `amd-1w`, `amd-1mo`, `amd-1y`, `intc-24h`, `intc-1w`, `intc-1mo`, `intc-1y`, `aapl-24h`, `aapl-1w`, `aapl-1mo`, `aapl-1y`, `msft-24h`, `msft-1w`, `msft-1mo`, `msft-1y`, `googl-24h`, `googl-1w`, `googl-1mo`, `googl-1y`, `amzn-24h`, `amzn-1w`, `amzn-1mo`, `amzn-1y`, `meta-24h`, `meta-1w`, `meta-1mo`, `meta-1y`, `tsla-24h`, `tsla-1w`, `tsla-1mo`, `tsla-1y`, `avgo-24h`, `avgo-1w`, `avgo-1mo`, `avgo-1y`, `tsm-24h`, `tsm-1w`, `tsm-1mo`, `tsm-1y`, `lly-24h`, `lly-1w`, `lly-1mo`, `lly-1y`, `unh-24h`, `unh-1w`, `unh-1mo`, `unh-1y`, `jnj-24h`, `jnj-1w`, `jnj-1mo`, `jnj-1y`, `btc-usd-24h`, `btc-usd-1w`, `btc-usd-1mo`, `btc-usd-1y` (null `<screen>_seconds` split the play time evenly)
+
+| Option | Type | Default | Description |
+|---|---|---|---|
+| `symbols` | str | `"^GSPC=S&P 500,^DJI=DOW,^IXIC=NASDAQ,VOO,DIA,QQQ,VTI,XLK,SMH,IBB,NVDA,AMD,INTC,AAPL,MSFT,GOOGL,AMZN,META,TSLA,AVGO,TSM,LLY,UNH,JNJ,BTC-USD"` | comma-separated Yahoo symbols, each optionally =display name (^GSPC=S&P 500); each gets a screen per range. Read at startup: change it in config.json, then restart |
+| `show_24h` | bool | `true` | make a <symbol>-24h screen per symbol (read at startup) |
+| `show_candles` | bool | `false` | make a <symbol>-candles screen (24h candles) per symbol (read at startup) |
+| `show_1w` | bool | `true` | make a <symbol>-1w screen per symbol (read at startup) |
+| `show_1mo` | bool | `true` | make a <symbol>-1mo screen per symbol (read at startup) |
+| `show_1y` | bool | `true` | make a <symbol>-1y screen per symbol (read at startup) |
+| `refresh` | int | `60` | seconds between price updates for 24h/1w (at least 30; 1mo/1y refresh less often) |
+| `extended` | bool | `true` | include pre-market and after-hours trading on 24h and 1w |
+| `symbol_font` | str | `"6x10"` | BDF font for the ticker symbol |
+| `font` | str | `"5x7"` | BDF font for the price and the change |
+| `tag_font` | str | `"4x6"` | BDF font for the range tag (1 Day, 1 Week, ...; 1D, 1W, ... beside long names) |
+| `symbol_color` | str | `"#ffffff"` | ticker symbol color as #rrggbb |
+| `price_color` | str | `"#ffffff"` | price color as #rrggbb |
+| `tag_color` | str | `"#707070"` | range tag color as #rrggbb |
+| `up_color` | str | `"#00d050"` | color above the range's starting price as #rrggbb |
+| `down_color` | str | `"#ff3030"` | color below the range's starting price as #rrggbb |
+| `baseline_color` | str | `"#505050"` | dotted starting-price line color as #rrggbb |
+| `fill` | float | `0.15` | brightness of the area between the line and the baseline, 0-1 (0 = no fill) |
+| `candles` | int | `16` | candles across the panel on <symbol>-candles screens; at most 32 |
+| `gspc_24h_seconds` | float or null | `null` | seconds on the ^GSPC 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `gspc_1w_seconds` | float or null | `null` | seconds on the ^GSPC 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `gspc_1mo_seconds` | float or null | `null` | seconds on the ^GSPC 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `gspc_1y_seconds` | float or null | `null` | seconds on the ^GSPC 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `dji_24h_seconds` | float or null | `null` | seconds on the ^DJI 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `dji_1w_seconds` | float or null | `null` | seconds on the ^DJI 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `dji_1mo_seconds` | float or null | `null` | seconds on the ^DJI 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `dji_1y_seconds` | float or null | `null` | seconds on the ^DJI 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `ixic_24h_seconds` | float or null | `null` | seconds on the ^IXIC 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `ixic_1w_seconds` | float or null | `null` | seconds on the ^IXIC 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `ixic_1mo_seconds` | float or null | `null` | seconds on the ^IXIC 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `ixic_1y_seconds` | float or null | `null` | seconds on the ^IXIC 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `voo_24h_seconds` | float or null | `null` | seconds on the VOO 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `voo_1w_seconds` | float or null | `null` | seconds on the VOO 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `voo_1mo_seconds` | float or null | `null` | seconds on the VOO 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `voo_1y_seconds` | float or null | `null` | seconds on the VOO 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `dia_24h_seconds` | float or null | `null` | seconds on the DIA 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `dia_1w_seconds` | float or null | `null` | seconds on the DIA 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `dia_1mo_seconds` | float or null | `null` | seconds on the DIA 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `dia_1y_seconds` | float or null | `null` | seconds on the DIA 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `qqq_24h_seconds` | float or null | `null` | seconds on the QQQ 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `qqq_1w_seconds` | float or null | `null` | seconds on the QQQ 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `qqq_1mo_seconds` | float or null | `null` | seconds on the QQQ 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `qqq_1y_seconds` | float or null | `null` | seconds on the QQQ 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `vti_24h_seconds` | float or null | `null` | seconds on the VTI 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `vti_1w_seconds` | float or null | `null` | seconds on the VTI 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `vti_1mo_seconds` | float or null | `null` | seconds on the VTI 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `vti_1y_seconds` | float or null | `null` | seconds on the VTI 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `xlk_24h_seconds` | float or null | `null` | seconds on the XLK 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `xlk_1w_seconds` | float or null | `null` | seconds on the XLK 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `xlk_1mo_seconds` | float or null | `null` | seconds on the XLK 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `xlk_1y_seconds` | float or null | `null` | seconds on the XLK 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `smh_24h_seconds` | float or null | `null` | seconds on the SMH 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `smh_1w_seconds` | float or null | `null` | seconds on the SMH 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `smh_1mo_seconds` | float or null | `null` | seconds on the SMH 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `smh_1y_seconds` | float or null | `null` | seconds on the SMH 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `ibb_24h_seconds` | float or null | `null` | seconds on the IBB 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `ibb_1w_seconds` | float or null | `null` | seconds on the IBB 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `ibb_1mo_seconds` | float or null | `null` | seconds on the IBB 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `ibb_1y_seconds` | float or null | `null` | seconds on the IBB 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `nvda_24h_seconds` | float or null | `null` | seconds on the NVDA 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `nvda_1w_seconds` | float or null | `null` | seconds on the NVDA 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `nvda_1mo_seconds` | float or null | `null` | seconds on the NVDA 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `nvda_1y_seconds` | float or null | `null` | seconds on the NVDA 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `amd_24h_seconds` | float or null | `null` | seconds on the AMD 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `amd_1w_seconds` | float or null | `null` | seconds on the AMD 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `amd_1mo_seconds` | float or null | `null` | seconds on the AMD 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `amd_1y_seconds` | float or null | `null` | seconds on the AMD 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `intc_24h_seconds` | float or null | `null` | seconds on the INTC 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `intc_1w_seconds` | float or null | `null` | seconds on the INTC 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `intc_1mo_seconds` | float or null | `null` | seconds on the INTC 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `intc_1y_seconds` | float or null | `null` | seconds on the INTC 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `aapl_24h_seconds` | float or null | `null` | seconds on the AAPL 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `aapl_1w_seconds` | float or null | `null` | seconds on the AAPL 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `aapl_1mo_seconds` | float or null | `null` | seconds on the AAPL 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `aapl_1y_seconds` | float or null | `null` | seconds on the AAPL 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `msft_24h_seconds` | float or null | `null` | seconds on the MSFT 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `msft_1w_seconds` | float or null | `null` | seconds on the MSFT 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `msft_1mo_seconds` | float or null | `null` | seconds on the MSFT 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `msft_1y_seconds` | float or null | `null` | seconds on the MSFT 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `googl_24h_seconds` | float or null | `null` | seconds on the GOOGL 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `googl_1w_seconds` | float or null | `null` | seconds on the GOOGL 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `googl_1mo_seconds` | float or null | `null` | seconds on the GOOGL 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `googl_1y_seconds` | float or null | `null` | seconds on the GOOGL 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `amzn_24h_seconds` | float or null | `null` | seconds on the AMZN 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `amzn_1w_seconds` | float or null | `null` | seconds on the AMZN 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `amzn_1mo_seconds` | float or null | `null` | seconds on the AMZN 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `amzn_1y_seconds` | float or null | `null` | seconds on the AMZN 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `meta_24h_seconds` | float or null | `null` | seconds on the META 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `meta_1w_seconds` | float or null | `null` | seconds on the META 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `meta_1mo_seconds` | float or null | `null` | seconds on the META 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `meta_1y_seconds` | float or null | `null` | seconds on the META 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `tsla_24h_seconds` | float or null | `null` | seconds on the TSLA 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `tsla_1w_seconds` | float or null | `null` | seconds on the TSLA 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `tsla_1mo_seconds` | float or null | `null` | seconds on the TSLA 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `tsla_1y_seconds` | float or null | `null` | seconds on the TSLA 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `avgo_24h_seconds` | float or null | `null` | seconds on the AVGO 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `avgo_1w_seconds` | float or null | `null` | seconds on the AVGO 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `avgo_1mo_seconds` | float or null | `null` | seconds on the AVGO 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `avgo_1y_seconds` | float or null | `null` | seconds on the AVGO 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `tsm_24h_seconds` | float or null | `null` | seconds on the TSM 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `tsm_1w_seconds` | float or null | `null` | seconds on the TSM 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `tsm_1mo_seconds` | float or null | `null` | seconds on the TSM 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `tsm_1y_seconds` | float or null | `null` | seconds on the TSM 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `lly_24h_seconds` | float or null | `null` | seconds on the LLY 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `lly_1w_seconds` | float or null | `null` | seconds on the LLY 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `lly_1mo_seconds` | float or null | `null` | seconds on the LLY 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `lly_1y_seconds` | float or null | `null` | seconds on the LLY 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `unh_24h_seconds` | float or null | `null` | seconds on the UNH 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `unh_1w_seconds` | float or null | `null` | seconds on the UNH 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `unh_1mo_seconds` | float or null | `null` | seconds on the UNH 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `unh_1y_seconds` | float or null | `null` | seconds on the UNH 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `jnj_24h_seconds` | float or null | `null` | seconds on the JNJ 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `jnj_1w_seconds` | float or null | `null` | seconds on the JNJ 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `jnj_1mo_seconds` | float or null | `null` | seconds on the JNJ 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `jnj_1y_seconds` | float or null | `null` | seconds on the JNJ 1y screen each cycle; null = share the play time evenly; 0 = never |
+| `btc_usd_24h_seconds` | float or null | `null` | seconds on the BTC-USD 24h screen each cycle; null = share the play time evenly; 0 = never |
+| `btc_usd_1w_seconds` | float or null | `null` | seconds on the BTC-USD 1w screen each cycle; null = share the play time evenly; 0 = never |
+| `btc_usd_1mo_seconds` | float or null | `null` | seconds on the BTC-USD 1mo screen each cycle; null = share the play time evenly; 0 = never |
+| `btc_usd_1y_seconds` | float or null | `null` | seconds on the BTC-USD 1y screen each cycle; null = share the play time evenly; 0 = never |
 
 ### `tetris`
 

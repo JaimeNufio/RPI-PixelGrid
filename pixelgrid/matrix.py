@@ -10,6 +10,10 @@ import os
 from rgbmatrix import RGBMatrix, RGBMatrixOptions
 
 SIZE = 64
+# Rows at the top kept dark on every screen: the panel's frame shades the top row at some
+# viewing angles (white looks blue). The manager blacks them out after drawing, except for
+# debugging screens (Activity.USE_TOP_ROW, e.g. the selftest) and the demo-mode LED.
+TOP = 1
 
 # Library timing settings that config.json may set under display.matrix_options
 # (names as in rgbmatrix.RGBMatrixOptions; see rpi-rgb-led-matrix/include/led-matrix.h).

@@ -39,6 +39,11 @@ class Component:
     FPS = None
 
     @classmethod
+    def configure(cls, config):
+        """Set up anything derived from the loaded config (e.g. screens generated from a list
+        option); called once at startup by pixelgrid.activities.configure()."""
+
+    @classmethod
     def defaults(cls, config):
         """Config defaults for this component, from the full config dict."""
         merged = {}

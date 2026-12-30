@@ -18,6 +18,7 @@ SCREEN_FALLBACK = 30.0   # seconds per unset screen when the play has no duratio
 class Activity(Component):
     SECTION = "activities"
     MASK_BAD_PIXELS = True  # the selftest turns this off so bad pixels stay visible
+    USE_TOP_ROW = False     # True = may light the top matrix.TOP rows (debugging screens only)
     SCREENS = ()            # screen names, in play order
     duration = None         # seconds this play lasts, set by the manager before enter(); None = until replaced
     widgets = ()            # the widgets drawn over this play, set by the manager before enter()

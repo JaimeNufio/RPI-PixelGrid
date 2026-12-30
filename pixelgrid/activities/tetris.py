@@ -30,7 +30,7 @@ import time
 from pixelgrid.activities.base import Activity
 from pixelgrid.activities.clock import parse_color
 from pixelgrid.component import optional
-from pixelgrid.matrix import SIZE
+from pixelgrid.matrix import SIZE, TOP
 from pixelgrid.tetris.agent import PERSONALITIES, Agent
 from pixelgrid.tetris.game import PIECES, ROTATE_STEPS, Game, Move, Well
 
@@ -308,7 +308,8 @@ class TetrisActivity(Activity):
         """A cell at (x, y), drawn dy pixels lower (a row sliding down during a flush)."""
         if y < 0:
             return
-        px, py = x * CELL, y * CELL + dy
+        # TOP px down, clear of the dark top row; the bottom row's edge goes off the panel.
+        px, py = x * CELL, y * CELL + dy + TOP
         r, g, b = fill
         for dy in range(CELL - 1):
             for dx in range(CELL - 1):

@@ -14,22 +14,43 @@
     "api_token": null,
     "db_path": "data/pixelgrid.db",
     "rotation": [
-      {"activity": "weather", "screen": "now", "duration": 120, "tags": ["active", "interlude"], "group": "weather"},
-      {"activity": "weather", "screen": "forecast", "duration": 120, "tags": ["active", "interlude"], "group": "weather"},
-      {"activity": "christmas", "screen": "snowflakes", "duration": 120, "tags": ["active", "clock"],
-       "widgets": [{"name": "clock", "options": {"top": -1}}]},
-      {"activity": "christmas", "screen": "christmas-lights", "duration": 120, "tags": ["active", "clock"],
-       "widgets": [{"name": "clock", "options": {"top": -1}}]},
-      {"activity": "christmas", "screen": "christmas-tree", "duration": 120, "tags": ["active", "clock"],
-       "widgets": [{"name": "clock", "options": {"top": -1}}]},
-      {"activity": "tetris", "screen": "play-keep", "duration": 120, "tags": []},
-      {"activity": "snow-clock", "duration": 60, "tags": ["active", "clock"]},
-      {"activity": "clock", "duration": 60, "tags": ["clock"]},
-      {"activity": "tetris-clock", "duration": 60, "tags": ["active", "clock"]}
+      {"activity": "weather", "screen": "now", "duration": 60, "group": "weather"},
+      {"activity": "weather", "screen": "forecast", "duration": 60, "group": "weather"},
+      {
+        "activity": "christmas",
+        "screen": "snowflakes",
+        "season": ["12-01", "01-06"],
+        "duration": 120,
+        "tags": ["clock"],
+        "widgets": [{"name": "clock", "options": {"top": -1}}]
+      },
+      {
+        "activity": "christmas",
+        "screen": "christmas-lights",
+        "season": ["12-01", "01-06"],
+        "duration": 120,
+        "tags": ["clock"],
+        "widgets": [{"name": "clock", "options": {"top": -1}}]
+      },
+      {
+        "activity": "christmas",
+        "screen": "christmas-tree",
+        "season": ["12-01", "01-06"],
+        "duration": 120,
+        "tags": ["clock"],
+        "widgets": [{"name": "clock", "options": {"top": -1}}]
+      },
+      {"activity": "tetris", "screen": "play-keep", "duration": 120, "enabled": false},
+      {"activity": "snow-clock", "duration": 120, "tags": ["clock"]},
+      {"activity": "clock", "duration": 120, "enabled": false, "tags": ["clock"]},
+      {"activity": "tetris-clock", "duration": 120, "tags": ["clock"]}
     ],
     "shuffle": true,
-    "demo": false,
-    "startup_selftest": true
+    "mode": "standard",
+    "transitions": ["fade", "wipe", "pixelate"],
+    "startup_selftest": true,
+    "money_seconds": 30,
+    "button": {"gpio": 25, "chip": "/dev/gpiochip0", "long_press": 1.0, "short": "skip", "long": "mode"}
   },
   "run": {
     "activity": "snow",
@@ -134,6 +155,27 @@
       "ornament_colors": "#e01a28,#ffc028,#2a5aff,#d0d0e0,#b020d0",
       "garlands": 4,
       "tree_light_spacing": 4
+    },
+    "stock-market": {
+      "symbols": "^GSPC=S&P 500,^DJI=DOW,^IXIC=NASDAQ,VOO,DIA,QQQ,VTI,XLK,SMH,IBB,NVDA,AMD,INTC,AAPL,MSFT,GOOGL,AMZN,META,TSLA,AVGO,TSM,LLY,UNH,JNJ,BTC-USD",
+      "show_24h": true,
+      "show_candles": false,
+      "show_1w": true,
+      "show_1mo": true,
+      "show_1y": true,
+      "refresh": 60,
+      "extended": true,
+      "symbol_font": "6x10",
+      "font": "5x7",
+      "tag_font": "4x6",
+      "symbol_color": "#ffffff",
+      "price_color": "#ffffff",
+      "tag_color": "#707070",
+      "up_color": "#00d050",
+      "down_color": "#ff3030",
+      "baseline_color": "#505050",
+      "fill": 0.15,
+      "candles": 16
     }
   },
   "widgets": {
@@ -153,20 +195,23 @@
       "bounce_every": 5
     }
   },
+  "transitions": {
+    "fade": {
+      "duration": 1.2
+    },
+    "wipe": {
+      "duration": 2.5,
+      "glow": 0.7
+    },
+    "pixelate": {
+      "duration": 1.6,
+      "max_block": 16
+    }
+  },
   "presets": {
     "tetris-clock": {
       "activity": "tetris",
-      "widgets": [
-        {
-          "name": "clock",
-          "options": {
-            "font": "6x10",
-            "small_font": "4x6",
-            "top": 4,
-            "left": 2
-          }
-        }
-      ]
+      "widgets": [{"name": "clock", "options": {"font": "6x10", "small_font": "4x6", "top": 4, "left": 2}}]
     },
     "weather-test-now": {"activity": "weather", "options": {"icon_tour": 3, "forecast_seconds": 0}},
     "weather-test-forecast": {"activity": "weather", "options": {"icon_tour": 3, "now_seconds": 0}},

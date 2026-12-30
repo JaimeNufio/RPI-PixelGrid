@@ -12,7 +12,7 @@ import argparse
 import json
 import sys
 
-from pixelgrid.activities import ACTIVITIES
+from pixelgrid.activities import ACTIVITIES, configure
 from pixelgrid.config import ROOT
 from pixelgrid.widgets import WIDGETS
 
@@ -36,6 +36,7 @@ def options_table(cls, config):
 
 def generate():
     config = json.loads(EXAMPLE.read_text())
+    configure(config)
     out = [BEGIN, "", "## Activities", "",
            "Options and defaults below come from the code and `config.example.json`.", ""]
     for name, cls in sorted(ACTIVITIES.items()):
